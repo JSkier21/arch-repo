@@ -11,6 +11,7 @@ jotbird-cli
 opensgolf
 mdzip-cli
 mdzip-studio
+python-magika
 python-markitdown
 python-mdzip-core
 python-markitdown-mdzip

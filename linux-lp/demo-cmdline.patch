@@ -1,0 +1,14 @@
+Demo only (pipeline test, never published): same change as samples/livepatch/livepatch-sample.c.
+
+--- a/fs/proc/cmdline.c	2026-10-02 13:43:19.282399789 -0500
++++ b/fs/proc/cmdline.c	2026-10-02 13:43:19.299799587 -0500
+@@ -7,8 +7,7 @@
+ 
+ static int cmdline_proc_show(struct seq_file *m, void *v)
+ {
+-	seq_puts(m, saved_command_line);
+-	seq_putc(m, '\n');
++	seq_printf(m, "%s\n", "this has been live patched");
+ 	return 0;
+ }
+ 

@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# build-linux-lp [arch-tag] — build Arch's `linux` as `linux-lp` with
+# CONFIG_LIVEPATCH=y inside a pinned container, then add it to the local repo.
+#   arch-tag defaults to the current Arch `linux` version (e.g. 7.2.8.arch1-2).
+# Layout under ~/kernel-lp:
+#   work/<tag>/pkg     PKGBUILD checkout + src tree. KEPT: klp-build needs it,
+#                      including certs/signing_key.pem that signs live patches.
+#   repo/              pacman repo "linux-lp"
+#   logs/<tag>.log
+set -euo pipefail
+ROOT=$HOME/kernel-lp; cd "$ROOT"
+. "$ROOT/lib-repo.sh"
+TAG=${1:-$(curl -fsS 'https://archlinux.org/packages/core/x86_64/linux/json/' \
+    | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["pkgver"]+"-"+d["pkgrel"])')}
+IMG=localhost/linux-lp-toolchain:$TAG
+W=$ROOT/work/$TAG; mkdir -p "$W" repo logs
+build_kernel() {
+
+podman image exists "$IMG" || podman build --build-arg UID="$(id -u)" -t "$IMG" -f "$ROOT/Containerfile" "$ROOT"
+
+[[ -d $W/pkg/.git ]] || git clone -q --depth 1 --branch "$TAG" \
+    https://gitlab.archlinux.org/archlinux/packaging/packages/linux.git "$W/pkg"
+cd "$W/pkg"
+git checkout -q -- PKGBUILD
+python3 - <<'PY'
+import re
+s = open('PKGBUILD').read()
+s = s.replace('pkgbase=linux\n', 'pkgbase=linux-lp\n', 1)
+s = s.replace("pkgdesc='Linux'", "pkgdesc='Linux (Arch config + CONFIG_LIVEPATCH)'", 1)
+# docs: drop makedepends, the parallel htmldocs build and the package
+s = re.sub(r'\n  # htmldocs\n(  \S+\n)+', '\n', s, count=1)
+s = s.replace('  make htmldocs SPHINXOPTS=-QT &\n  local pid_docs=$!\n\n', '', 1)
+s = s.replace('  wait $pid_docs\n', '', 1)
+s = s.replace('  "$pkgbase-docs"\n', '', 1)
+# the one config change
+s = s.replace('  cp ../config.$CARCH .config\n',
+              '  cp ../config.$CARCH .config\n  scripts/config --enable LIVEPATCH\n', 1)
+for needle in ('pkgbase=linux-lp', 'scripts/config --enable LIVEPATCH'):
+    assert needle in s, needle
+assert 'make htmldocs' not in s and '# htmldocs' not in s
+assert '"$pkgbase-docs"' not in s   # _package-docs() stays defined but unused
+open('PKGBUILD', 'w').write(s)
+PY
+cd "$ROOT"
+echo "building $TAG in $IMG (log: $ROOT/logs/$TAG.log)"
+podman run --rm --userns=keep-id -v "$W:/w:Z" -w /w/pkg "$IMG" bash -euc '
+  gpg --batch --quiet --import keys/pgp/*.asc 2>/dev/null
+  MAKEFLAGS="-j$(nproc)" nice -n 15 makepkg --noconfirm --cleanbuild
+  grep -q "^CONFIG_LIVEPATCH=y" src/linux-*/.config
+  grep -q "^CONFIG_KLP_BUILD=y" src/linux-*/.config
+  test -x src/linux-*/tools/objtool/objtool
+' > "logs/$TAG.log" 2>&1
+publish "$W"/pkg/linux-lp-*"$TAG"-x86_64.pkg.tar.zst
+echo "built and added $TAG"
+}
+if compgen -G "$ROOT/repo/linux-lp-${TAG}-x86_64.pkg.tar.zst" >/dev/null; then
+    echo "kernel already built: $TAG"
+else
+    build_kernel
+fi
+cd "$ROOT"
+
+# --- live patch self-test: proves klp-build works on this exact build, and
+# gives hosts a harmless patch (/proc/cmdline text) to load and unload after
+# their first boot on it (monthly-reboot trial). Never auto-loaded: it lives
+# outside /usr/lib/livepatch.
+KREL=$(cat "$W"/pkg/src/linux-*/version)
+if compgen -G "$ROOT/repo/livepatch-selftest-$KREL-1-1-x86_64.pkg.tar.zst" >/dev/null; then
+    echo "self-test already built for $KREL"
+else
+DRY=1 "$ROOT/build-livepatch" "$TAG" "$ROOT/demo-cmdline.patch"
+P=$W/selftest-pkg; rm -rf "$P"; mkdir -p "$P"
+cp "$W/livepatch-test/livepatch-selftest.ko" "$P/"
+cat > "$P/PKGBUILD" <<PKG
+pkgname=livepatch-selftest-$KREL
+pkgver=1
+pkgrel=1
+pkgdesc='Harmless live patch used to verify live patching on linux-lp $KREL'
+arch=(x86_64)
+license=(GPL-2.0-only)
+options=(!strip !debug)
+source=(livepatch-selftest.ko)
+sha256sums=(SKIP)
+package() { install -Dm644 livepatch-selftest.ko "\$pkgdir/usr/lib/livepatch-selftest/$KREL/livepatch-selftest.ko"; }
+PKG
+podman run --rm --userns=keep-id -v "$P:/p:Z" -w /p "$IMG" makepkg --noconfirm -f >/dev/null
+publish "$P"/livepatch-selftest-"$KREL"-1-1-x86_64.pkg.tar.zst
+echo "self-test module published for $KREL"
+fi
+
+# --- prune: keep the newest 6 kernels' trees + toolchain images (klp-build
+# needs the tree of whatever kernel the hosts are running; Arch bumps ~weekly)
+cd "$ROOT/work"
+for old in $(ls -1v | head -n -6); do
+    echo "pruning $old"; rm -rf "$old"; podman rmi -f "localhost/linux-lp-toolchain:$old" >/dev/null 2>&1 || true
+done

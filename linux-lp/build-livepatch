@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# build-livepatch <arch-tag> [new.patch ...]
+#
+# Adds the given fix(es) to work/<tag>/patches/ and builds ONE cumulative live
+# patch from every patch in that directory, using the in-tree klp-build inside
+# the same frozen toolchain image that built that kernel. Packages it as
+# livepatch-<uname -r> (pkgver = revision), signs it and adds it to the repo;
+# hosts pick it up on the next nightly -Syu and apply it via the pacman hook.
+#
+#   e.g. build-livepatch 7.2.8.arch1-2 ~/cve-2026-12345.patch
+#   DRY=1 build-livepatch <tag> test.patch   build only that patch into
+#        work/<tag>/livepatch-test/livepatch-selftest.ko, publish nothing.
+#        Built with --no-replace so loading it stacks on top of real patches
+#        instead of replacing them (used by build-linux-lp for the self-test).
+#
+# Patches are plain unified diffs against the kernel source (e.g. the upstream
+# stable commit). klp-build rejects changes it cannot patch live (data layout,
+# __init code, ...): those still need the monthly reboot.
+set -euo pipefail
+ROOT=$HOME/kernel-lp; cd "$ROOT"
+. "$ROOT/lib-repo.sh"
+TAG=${1:?usage: build-livepatch <arch-tag> [new.patch ...]}; shift
+IMG=localhost/linux-lp-toolchain:$TAG
+W=$ROOT/work/$TAG
+SRC=$(ls -d "$W"/pkg/src/linux-*/ 2>/dev/null | head -1)
+[[ -n $SRC && -f $SRC/.config ]] || { echo "no kept build tree for $TAG" >&2; exit 1; }
+podman image exists "$IMG" || { echo "toolchain image $IMG is gone" >&2; exit 1; }
+KREL=$(<"$SRC/version")
+if [[ ${DRY:-0} == 1 ]]; then
+  PD=livepatch-test/patches; OUT=livepatch-test; rm -rf "$W/livepatch-test"; mkdir -p "$W/$PD"
+  for p in "$@"; do cp "$p" "$W/$PD/"; done
+else
+  PD=patches; OUT=livepatch; mkdir -p "$W/$PD" "$W/$OUT"
+  for p in "$@"; do cp -v "$p" "$W/$PD/"; done
+fi
+mapfile -t PATCHES < <(ls -1v "$W/$PD"/*.patch 2>/dev/null)
+((${#PATCHES[@]})) || { echo "no patches in $W/$PD" >&2; exit 1; }
+
+shopt -s nullglob; existing=("$W/$OUT"/livepatch-*.ko); shopt -u nullglob
+REV=$(( ${#existing[@]} + 1 ))
+KO=livepatch-$(printf '%03d' "$REV").ko; KLP_ARGS=""
+[[ ${DRY:-0} == 1 ]] && { KO=livepatch-selftest.ko; KLP_ARGS=--no-replace; }
+echo "building $KO for $KREL from ${#PATCHES[@]} patch(es)"
+rel=${SRC#"$W"/}
+podman run --rm --userns=keep-id -v "$W:/w:Z" -w "/w/$rel" "$IMG" bash -euc "
+  ./scripts/livepatch/klp-build -j\$(nproc) $KLP_ARGS -o /w/$OUT/$KO $(printf "/w/$PD/%q " "${PATCHES[@]##*/}")
+  # sign with this build's own key (trusted by this kernel) so loading does not taint
+  scripts/sign-file sha512 certs/signing_key.pem certs/signing_key.x509 /w/$OUT/$KO
+  modinfo /w/$OUT/$KO | grep -E '^(name|vermagic|livepatch|signer)'
+  modinfo -F signer /w/$OUT/$KO | grep -q . || { echo 'module is not signed' >&2; exit 1; }
+" 2>&1 | tee "$ROOT/logs/$TAG-$KO.log"
+
+[[ ${DRY:-0} == 1 ]] && { echo "DRY: built $W/$OUT/$KO, not published"; exit 0; }
+# package it
+P=$W/livepatch/pkg; rm -rf "$P"; mkdir -p "$P"; cp "$W/livepatch/$KO" "$P/"
+cat > "$P/PKGBUILD" <<PKG
+pkgname=livepatch-$KREL
+pkgver=$REV
+pkgrel=1
+pkgdesc='Cumulative live patch for linux-lp $KREL: $(printf '%s ' "${PATCHES[@]##*/}")'
+arch=(x86_64)
+license=(GPL-2.0-only)
+options=(!strip !debug)
+source=($KO)
+sha256sums=(SKIP)
+package() { install -Dm644 $KO "\$pkgdir/usr/lib/livepatch/$KREL/$KO"; }
+PKG
+podman run --rm --userns=keep-id -v "$P:/p:Z" -w /p "$IMG" makepkg --noconfirm -f >/dev/null
+publish "$P"/livepatch-"$KREL"-"$REV"-1-x86_64.pkg.tar.zst
+echo "published livepatch-$KREL $REV ($KO)"

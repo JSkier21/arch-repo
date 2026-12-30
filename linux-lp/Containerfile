@@ -1,0 +1,9 @@
+# Frozen toolchain for linux-lp. One image per kernel build, tagged with the
+# Arch pkgver, so klp-build later runs with the exact compiler that built it.
+FROM docker.io/library/archlinux:base-devel
+ARG UID=1000
+RUN pacman -Syu --noconfirm --needed git bc cpio gettext libelf openssl pahole perl \
+        python rust rust-bindgen rust-src tar xxhash xz zlib zstd patchutils \
+ && pacman -Scc --noconfirm \
+ && useradd -m -u "$UID" builder
+USER builder

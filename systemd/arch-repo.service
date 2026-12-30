@@ -1,0 +1,6 @@
+[Unit]
+Description=Build and publish AUR packages that have a new version
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=%h/Build/arch-repo/build.sh

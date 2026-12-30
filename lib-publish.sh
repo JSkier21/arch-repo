@@ -9,6 +9,17 @@ REPO_DIR=$HOME/.local/share/arch-repo/repo
 KEY_HOME=$HOME/kernel-lp/gnupg
 mkdir -p "$REPO_DIR"
 
+# GitHub answers some uploads with HTTP 500. The local database already lists
+# the package by then, so a failure here would not be retried by a later run.
+release_upload() {
+    local try
+    for try in 1 2 3 4 5; do
+        gh release upload "$TAG_NAME" -R "$GH_REPO" --clobber "$@" && return 0
+        sleep $(( try * 5 ))
+    done
+    return 1
+}
+
 upload() {
     ( flock 9; _upload "$@" ) 9>"$REPO_DIR/.lock"
 }
@@ -33,8 +44,8 @@ _upload() {
     (( ${#new[@]} )) || return 0
     GNUPGHOME=$KEY_HOME gpg --armor --export "$REPO_KEY" > "$REPO_DIR/$REPO_NAME.asc"
     # packages first, then the database that points at them
-    gh release upload "$TAG_NAME" -R "$GH_REPO" --clobber "${new[@]}" || return 1
-    gh release upload "$TAG_NAME" -R "$GH_REPO" --clobber "$REPO_DIR/$REPO_NAME".{db,db.sig,files,files.sig,asc} || return 1
+    release_upload "${new[@]}" || return 1
+    release_upload "$REPO_DIR/$REPO_NAME".{db,db.sig,files,files.sig,asc} || return 1
     # drop assets of versions repo-add has removed
     assets=$(gh release view "$TAG_NAME" -R "$GH_REPO" --json assets --jq '.assets[].name') || return 1
     for a in $assets; do

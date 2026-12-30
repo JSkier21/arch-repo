@@ -1,9 +1,12 @@
 # AUR package names, built in this order (dependencies first).
+# Left out: ftkimager and python-streamlit-authenticator, whose licences do not
+# allow redistributing the built package.
 dracula-colors-xfce4-terminal
 gophercap
 srm
 vectorscan
 suricata
+gtk2
 gtk-engine-murrine
 xfce-classiclooks
 agata-gtk-theme
@@ -29,7 +32,7 @@ python-streamlit-webrtc
 python-streamlit-calendar
 python-streamlit-echarts
 python-streamlit-extras
-python-nose
+python-selenium
 python-branca
 python-jenkspy
 python-xyzservices
@@ -38,5 +41,16 @@ python-streamlit-folium
 python-streamlit-option-menu
 python-streamlit-pdf-viewer
 python-extra-streamlit-components
+notesearch-rag
+python-pan-scm-sdk
+python-scm-python
+python-mpy-cross-v5
+python-mpy-cross-v6
+python-pybricks
+python-questionary
+python-pybricksdev
+python-pybind11-stubgen
+python-pyclipr
+python-pyslm
 kpatch
 livepatch-tools

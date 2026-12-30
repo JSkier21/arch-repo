@@ -41,8 +41,8 @@ for p in "${want[@]}"; do
     [[ $p == linux-lp* && $(pacman -Q "$p" 2>/dev/null | awk '{print $2}') == "$ver" ]] && continue
     urls+=("$URL/$(file_of "$p")")
 done
-selftest=$(awk '/^%FILENAME%/{getline; print}' "$tmp"/x/livepatch-selftest-"${ver//./.}"*/desc 2>/dev/null |
-    grep -F "${ver%.arch*}" | tail -1) || true
+selftest=$(awk '/^%FILENAME%/{getline; print}' "$tmp"/x/livepatch-selftest-"${ver/.arch/-arch}"-lp-*/desc 2>/dev/null |
+    tail -1) || true
 [[ -z ${selftest:-} ]] || urls+=("$URL/$selftest")
 (( ${#urls[@]} )) && pacman -U --noconfirm --needed "${urls[@]}"
 

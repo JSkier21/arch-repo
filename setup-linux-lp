@@ -69,7 +69,7 @@ if command -v bootctl >/dev/null && bootctl status 2>/dev/null | grep -q 'Produc
     echo "systemd-boot default: linux-lp.conf"
 elif [[ -f /boot/grub/grub.cfg ]]; then
     cp -a /boot/grub/grub.cfg "/boot/grub/grub.cfg.bak-$stamp"; cp -a /etc/default/grub "/etc/default/grub.bak-$stamp"
-    opts() { awk '$1=="linux" && $2!~/linux-lp/{$1=""; print}' "$1" | sort; }
+    opts() { awk '$1=="linux" && $2!~/linux-lp/{$1=""; print}' "$1" | sort -u; }
     set_grub() { if grep -q "^#\?$1=" /etc/default/grub; then sed -i "s|^#\?$1=.*|$1=\"$2\"|" /etc/default/grub; else echo "$1=\"$2\"" >> /etc/default/grub; fi; }
     restore() { cp -a "/boot/grub/grub.cfg.bak-$stamp" /boot/grub/grub.cfg; cp -a "/etc/default/grub.bak-$stamp" /etc/default/grub; echo "$1; GRUB restored" >&2; exit 1; }
     set_grub GRUB_TOP_LEVEL /boot/vmlinuz-linux-lp

@@ -32,10 +32,10 @@ curl -fsSL "$URL/jskier.db" -o "$tmp/db"; mkdir "$tmp/x"; bsdtar -xf "$tmp/db" -
 file_of() { awk '/^%FILENAME%/{getline; print}' "$tmp"/x/"$1"-[0-9]*/desc; }
 kfile=$(file_of linux-lp); ver=${kfile#linux-lp-}; ver=${ver%-x86_64.pkg.tar.zst}
 want=(linux-lp kpatch livepatch-tools)
-dkms_used=0
-if command -v dkms >/dev/null && dkms status -k "$(uname -r)" 2>/dev/null | grep -q installed; then
-    dkms_used=1; want+=(linux-lp-headers)
-fi
+# captured first: `dkms status | grep -q` fails under pipefail when grep exits early
+dkms_mods=""
+command -v dkms >/dev/null && dkms_mods=$(dkms status -k "$(uname -r)" 2>/dev/null | awk -F'[,:]' '/: installed/{print $1}')
+[[ -z $dkms_mods ]] || want+=(linux-lp-headers)
 urls=()
 for p in "${want[@]}"; do
     [[ $p == linux-lp* && $(pacman -Q "$p" 2>/dev/null | awk '{print $2}') == "$ver" ]] && continue
@@ -50,12 +50,15 @@ selftest=$(awk '/^%FILENAME%/{getline; print}' "$tmp"/x/livepatch-selftest-"${ve
 krel=""
 for f in /usr/lib/modules/*/pkgbase; do [[ $(<"$f") == linux-lp ]] && krel=$(basename "$(dirname "$f")"); done
 [[ -n $krel && -s /boot/vmlinuz-linux-lp && -s /boot/initramfs-linux-lp.img ]] || { echo "linux-lp kernel or initramfs missing; bootloader unchanged" >&2; exit 1; }
-if (( dkms_used )); then
-    while read -r mod; do
-        dkms status "$mod" -k "$krel" 2>/dev/null | grep -q ': installed' ||
-            { echo "DKMS $mod not built for $krel; bootloader unchanged" >&2; exit 1; }
-    done < <(dkms status -k "$(uname -r)" 2>/dev/null | awk -F'[,:]' '/installed/{print $1}')
-fi
+for mod in $dkms_mods; do
+    built=$(dkms status "$mod" -k "$krel" 2>/dev/null)
+    [[ $built == *": installed"* ]] || { echo "DKMS $mod not built for $krel; bootloader unchanged" >&2; exit 1; }
+    if grep -qE "^MODULES=.*\b${mod%%/*}\b" /etc/mkinitcpio.conf; then
+        listing=$(lsinitcpio /boot/initramfs-linux-lp.img)
+        if ! grep -q "/${mod%%/*}\.ko" <<<"$listing"; then mkinitcpio -p linux-lp >/dev/null; listing=$(lsinitcpio /boot/initramfs-linux-lp.img); fi
+        grep -q "/${mod%%/*}\.ko" <<<"$listing" || { echo "${mod%%/*} missing from the initramfs; bootloader unchanged" >&2; exit 1; }
+    fi
+done
 
 # --- bootloader
 if command -v bootctl >/dev/null && bootctl status 2>/dev/null | grep -q 'Product: systemd-boot'; then

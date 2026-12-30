@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# syslinux-set-default <pkgbase> — make syslinux boot /boot/vmlinuz-<pkgbase>.
+# Adds "LABEL arch-<suffix>" as a copy of the working "LABEL arch" entry (same
+# APPEND) with the kernel/initramfs paths swapped, then points DEFAULT at it.
+# `syslinux-set-default linux` puts DEFAULT back on the stock entry.
+set -euo pipefail
+PB=${1:?pkgbase}; CFG=/boot/syslinux/syslinux.cfg
+[[ -f /boot/vmlinuz-$PB && -f /boot/initramfs-$PB.img ]] || { echo "no /boot image for $PB" >&2; exit 1; }
+label=arch${PB#linux}           # linux -> arch, linux-lp -> arch-lp
+cp -a "$CFG" "$CFG.bak-$(date +%Y%m%d%H%M%S)"
+if ! grep -q "^LABEL $label\$" "$CFG"; then
+    python3 - "$CFG" "$PB" "$label" <<'PY'
+import re, sys
+cfg, pb, label = sys.argv[1:]
+s = open(cfg).read()
+m = re.search(r'^LABEL arch\n(?:    .*\n)+', s, re.M)
+if not m: sys.exit("no 'LABEL arch' block to copy")
+blk = m.group(0)
+new = (blk.replace('LABEL arch\n', f'LABEL {label}\n', 1)
+          .replace('MENU LABEL Arch Linux', f'MENU LABEL Arch Linux ({pb})', 1)
+          .replace('../vmlinuz-linux\n', f'../vmlinuz-{pb}\n', 1)
+          .replace('../initramfs-linux.img\n', f'../initramfs-{pb}.img\n', 1))
+assert f'../vmlinuz-{pb}' in new and f'../initramfs-{pb}.img' in new
+s = s[:m.end()] + new + s[m.end():]
+open(cfg, 'w').write(s)
+PY
+fi
+sed -i "s/^DEFAULT .*/DEFAULT $label/" "$CFG"
+grep -q "^DEFAULT $label\$" "$CFG"
+echo "syslinux DEFAULT -> $label (/boot/vmlinuz-$PB)"

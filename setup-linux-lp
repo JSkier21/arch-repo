@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# setup-linux-lp — add the [jskier] repo, install linux-lp and the live patch
+# tools, and make linux-lp the default kernel. Stock kernels stay installed.
+# Run as root from a clone of this repo. Never reboots.
+set -euo pipefail
+export NEEDRESTART_SUSPEND=1
+[[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 2; }
+here=$(dirname "$(readlink -f "$0")")
+FPR=D4A834F581B0B3E796A93EDA769F338E117CB32F
+URL=https://github.com/JSkier21/arch-repo/releases/download/x86_64
+stamp=$(date +%Y%m%d%H%M%S); tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+
+# --- repo
+curl -fsSL "$URL/jskier.asc" -o "$tmp/key"
+got=$(gpg --homedir "$tmp" --show-keys --with-colons "$tmp/key" | awk -F: '/^fpr/{print $10; exit}')
+[[ $got == "$FPR" ]] || { echo "key fingerprint mismatch: $got" >&2; exit 1; }
+pacman-key --add "$tmp/key" >/dev/null 2>&1; pacman-key --lsign-key "$FPR" >/dev/null 2>&1
+if ! grep -q '^\[jskier\]' /etc/pacman.conf; then
+    cp -a /etc/pacman.conf "/etc/pacman.conf.bak-$stamp"
+    sed -i '/^\[linux-lp\]/,/^Server/d' /etc/pacman.conf
+    printf '\n[jskier]\nSigLevel = Required\nServer = %s\n' "$URL" >> /etc/pacman.conf
+fi
+
+# --- small /boot: no fallback initramfs for linux-lp (stock kernels remain)
+if (( $(df -Pm /boot | awk 'NR==2{print $4}') < 600 )) && [[ ! -e /etc/mkinitcpio.d/linux-lp.preset ]]; then
+    printf '%s\n' 'ALL_kver="/boot/vmlinuz-linux-lp"' "PRESETS=('default')" \
+        'default_image="/boot/initramfs-linux-lp.img"' > /etc/mkinitcpio.d/linux-lp.preset
+fi
+
+# --- packages, by URL: no database sync, so no partial upgrade
+curl -fsSL "$URL/jskier.db" -o "$tmp/db"; mkdir "$tmp/x"; bsdtar -xf "$tmp/db" -C "$tmp/x"
+file_of() { awk '/^%FILENAME%/{getline; print}' "$tmp"/x/"$1"-[0-9]*/desc; }
+kfile=$(file_of linux-lp); ver=${kfile#linux-lp-}; ver=${ver%-x86_64.pkg.tar.zst}
+want=(linux-lp kpatch livepatch-tools)
+dkms_used=0
+if command -v dkms >/dev/null && dkms status -k "$(uname -r)" 2>/dev/null | grep -q installed; then
+    dkms_used=1; want+=(linux-lp-headers)
+fi
+urls=()
+for p in "${want[@]}"; do
+    [[ $p == linux-lp* && $(pacman -Q "$p" 2>/dev/null | awk '{print $2}') == "$ver" ]] && continue
+    urls+=("$URL/$(file_of "$p")")
+done
+selftest=$(awk '/^%FILENAME%/{getline; print}' "$tmp"/x/livepatch-selftest-"${ver//./.}"*/desc 2>/dev/null |
+    grep -F "${ver%.arch*}" | tail -1) || true
+[[ -z ${selftest:-} ]] || urls+=("$URL/$selftest")
+(( ${#urls[@]} )) && pacman -U --noconfirm --needed "${urls[@]}"
+
+# --- verify before touching the bootloader
+krel=""
+for f in /usr/lib/modules/*/pkgbase; do [[ $(<"$f") == linux-lp ]] && krel=$(basename "$(dirname "$f")"); done
+[[ -n $krel && -s /boot/vmlinuz-linux-lp && -s /boot/initramfs-linux-lp.img ]] || { echo "linux-lp kernel or initramfs missing; bootloader unchanged" >&2; exit 1; }
+if (( dkms_used )); then
+    while read -r mod; do
+        dkms status "$mod" -k "$krel" 2>/dev/null | grep -q ': installed' ||
+            { echo "DKMS $mod not built for $krel; bootloader unchanged" >&2; exit 1; }
+    done < <(dkms status -k "$(uname -r)" 2>/dev/null | awk -F'[,:]' '/installed/{print $1}')
+fi
+
+# --- bootloader
+if command -v bootctl >/dev/null && bootctl status 2>/dev/null | grep -q 'Product: systemd-boot'; then
+    esp=$(bootctl -p)
+    src=$esp/loader/entries/$(awk '$1=="default"{print $2}' "$esp/loader/loader.conf")
+    [[ -f $src ]] || { echo "no default systemd-boot entry to copy" >&2; exit 1; }
+    sed -e 's/^title .*/title Arch Linux (linux-lp)/' -e 's#^linux .*#linux /vmlinuz-linux-lp#' \
+        -e 's#initramfs-linux[a-z-]*\.img#initramfs-linux-lp.img#' "$src" > "$esp/loader/entries/linux-lp.conf"
+    cp -a "$esp/loader/loader.conf" "$esp/loader/loader.conf.bak-$stamp"
+    sed -i 's/^default .*/default linux-lp.conf/' "$esp/loader/loader.conf"
+    echo "systemd-boot default: linux-lp.conf"
+elif [[ -f /boot/grub/grub.cfg ]]; then
+    cp -a /boot/grub/grub.cfg "/boot/grub/grub.cfg.bak-$stamp"; cp -a /etc/default/grub "/etc/default/grub.bak-$stamp"
+    opts() { awk '$1=="linux" && $2!~/linux-lp/{$1=""; print}' "$1" | sort; }
+    set_grub() { if grep -q "^#\?$1=" /etc/default/grub; then sed -i "s|^#\?$1=.*|$1=\"$2\"|" /etc/default/grub; else echo "$1=\"$2\"" >> /etc/default/grub; fi; }
+    restore() { cp -a "/boot/grub/grub.cfg.bak-$stamp" /boot/grub/grub.cfg; cp -a "/etc/default/grub.bak-$stamp" /etc/default/grub; echo "$1; GRUB restored" >&2; exit 1; }
+    set_grub GRUB_TOP_LEVEL /boot/vmlinuz-linux-lp
+    grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || restore "grub-mkconfig failed"
+    [[ -z $(comm -23 <(opts "/boot/grub/grub.cfg.bak-$stamp") <(opts /boot/grub/grub.cfg)) ]] ||
+        restore "regenerating changed existing boot entries"
+    # menu path of the linux-lp entry: "submenu>entry" when inside a submenu
+    path=$(awk '/^submenu /{sub_id=$(NF-1)} /^}/{sub_id=""}
+        /menuentry .*gnulinux-linux-lp-advanced-/{match($0,/gnulinux-linux-lp-advanced-[0-9a-f-]+/); e=substr($0,RSTART,RLENGTH)
+        if (sub_id!="") {gsub(/\047/,"",sub_id); e=sub_id ">" e} print e; exit}' /boot/grub/grub.cfg)
+    [[ -n $path ]] || restore "no linux-lp entry generated"
+    current=$(. /etc/default/grub; echo "${GRUB_DEFAULT:-0}")
+    case $current in
+        [Ww]indows*) echo "GRUB default stays $current; linux-lp is the first Linux entry" ;;
+        saved) grub-set-default "$path"; echo "GRUB saved entry: $path" ;;
+        *) set_grub GRUB_DEFAULT "$path"; grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1; echo "GRUB default: $path" ;;
+    esac
+elif [[ -f /boot/syslinux/syslinux.cfg ]]; then
+    "$here/syslinux-set-default" linux-lp
+else
+    echo "unknown bootloader; set linux-lp as default by hand" >&2; exit 1
+fi
+
+# --- hosts with a kexec helper or needrestart pinned to another kernel
+if [[ -f /usr/local/bin/kexec-load-current ]] && ! grep -q 'vmlinuz-linux-lp' /usr/local/bin/kexec-load-current; then
+    cp -a /usr/local/bin/kexec-load-current "/usr/local/bin/kexec-load-current.bak-$stamp"
+    sed -i -e 's#^KERNEL=.*#KERNEL=/boot/vmlinuz-linux-lp#' -e 's#^INITRD=.*#INITRD=/boot/initramfs-linux-lp.img#' /usr/local/bin/kexec-load-current
+fi
+if grep -rqs "vmlinuz-linux-lts" /etc/needrestart/conf.d; then
+    sed -i '/kernel_linux_glob/s#vmlinuz-linux-lts#vmlinuz-linux-lp#' /etc/needrestart/conf.d/*.conf
+fi
+echo "DONE: $krel is the default; running $(uname -r) until the next reboot"

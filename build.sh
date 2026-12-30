@@ -19,7 +19,7 @@ for p in "${pkgs[@]}"; do
     if [[ ${FORCE:-0} != 1 ]] && grep -qF "$name-$ver/" <<<"$published"; then echo "current  $p $ver"; continue; fi
     echo "building $p $ver"
     out=$CACHE/out/$p; rm -rf "$out"; mkdir -p "$out"
-    if podman run --rm -v "$PWD:/repo:ro,z" -v "$out:/out:z" -v "$CACHE/ccache:/ccache:z" \
+    if podman run --rm -v "$PWD:/repo:ro,z" -v "$REPO_DIR:/localrepo:ro,z" -v "$out:/out:z" -v "$CACHE/ccache:/ccache:z" \
             docker.io/library/archlinux:base-devel /repo/container-build.sh "$p" > "$CACHE/logs/$p.log" 2>&1 \
        && upload "$out"/*.pkg.tar.zst; then :; else failed+=("$p"); fi
 done

@@ -2,14 +2,15 @@
 # Runs inside a throwaway archlinux:base-devel container.
 #   container-build.sh <pkgname>     output lands in /out
 set -euo pipefail
-pkg=$1; url=https://github.com/JSkier21/arch-repo/releases/download/x86_64
+pkg=$1
 cp /repo/makepkg-repo.conf /etc/makepkg.conf.d/zz-repo.conf
-# our own repo, so packages can depend on each other
-if curl -fsSL "$url/jskier.asc" -o /tmp/key; then
+# our own repo, so packages can depend on each other. Read the build host's copy:
+# GitHub can serve the previous database for a while after an upload.
+if [[ -e /localrepo/jskier.db ]]; then
     pacman-key --init >/dev/null 2>&1
-    fpr=D4A834F581B0B3E796A93EDA769F338E117CB32F
-    pacman-key --add /tmp/key >/dev/null 2>&1; pacman-key --lsign-key "$fpr" >/dev/null 2>&1
-    printf '\n[jskier]\nSigLevel = Required\nServer = %s\n' "$url" >> /etc/pacman.conf
+    pacman-key --add /localrepo/jskier.asc >/dev/null 2>&1
+    pacman-key --lsign-key D4A834F581B0B3E796A93EDA769F338E117CB32F >/dev/null 2>&1
+    printf '\n[jskier]\nSigLevel = Required\nServer = file:///localrepo\n' >> /etc/pacman.conf
 fi
 pacman -Syu --noconfirm --needed git ccache >/dev/null
 useradd -m builder; echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder

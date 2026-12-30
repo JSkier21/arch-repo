@@ -18,6 +18,7 @@ su builder -c "set -e
     export CCACHE_DIR=/ccache
     git clone -q --depth 1 https://aur.archlinux.org/$pkg.git /tmp/$pkg
     cd /tmp/$pkg
+    [[ ! -f /repo/fixups/$pkg.sh ]] || bash -e /repo/fixups/$pkg.sh
     # keys the PKGBUILD names for source signatures
     ( source PKGBUILD; [[ \${#validpgpkeys[@]} -eq 0 ]] || gpg --keyserver keyserver.ubuntu.com --recv-keys \"\${validpgpkeys[@]}\" )
     PKGDEST=/tmp/out makepkg -s --noconfirm"

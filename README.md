@@ -21,6 +21,7 @@ Then `sudo pacman -Sy linux-lp linux-lp-headers`.
 ## Layout
 
 - `packages.txt`, `build.sh`: AUR packages, each built in a throwaway container.
+- `fixups/<pkg>.sh`: applied to a broken AUR recipe before building.
 - `linux-lp/`: kernel and live patch build scripts.
 - `systemd/`: user timers for the build host.
 - `x86_64/`: old packages from 2021, no longer updated.

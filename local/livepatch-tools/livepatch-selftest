@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# livepatch-selftest — prove live patching works on the running kernel, harmlessly.
+# Loads livepatch-selftest-<krel> (built by klp-build on archthunder with
+# --no-replace, so it stacks on any real patch), checks that /proc/cmdline
+# changed to the patched text, disables + unloads it, checks it is back.
+# Exit 0 = live patching works. Prints one line describing the result.
+set -uo pipefail
+KREL=$(uname -r)
+KO=/usr/lib/livepatch-selftest/$KREL/livepatch-selftest.ko
+SYS=/sys/kernel/livepatch/livepatch_selftest
+fail() { echo "livepatch self-test FAILED on $KREL: $*"; exit 1; }
+waitfor() { for _ in $(seq 120); do eval "$1" && return 0; sleep 0.5; done; return 1; }
+
+[[ $EUID -eq 0 ]] || { echo "must run as root" >&2; exit 2; }
+[[ -d /sys/kernel/livepatch ]] || fail "kernel has no live patching (/sys/kernel/livepatch missing)"
+[[ -f $KO ]] || fail "no self-test module ($KO); is livepatch-selftest-$KREL installed?"
+[[ -n $(modinfo -F signer "$KO" 2>/dev/null) ]] || fail "self-test module is not signed"
+[[ -d $SYS ]] && fail "a self-test patch is already loaded"
+
+before=$(</proc/cmdline)
+out=$(insmod "$KO" 2>&1) || fail "insmod: $out"
+waitfor '[[ -d $SYS && $(<$SYS/transition) == 0 ]]' || fail "transition did not finish"
+patched=$(</proc/cmdline)
+echo 0 > "$SYS/enabled"
+waitfor '[[ ! -d $SYS ]]' || fail "patch did not disable"
+rmmod livepatch_selftest 2>/dev/null
+after=$(</proc/cmdline)
+[[ $patched == "this has been live patched" ]] || fail "patched function not redirected (got: $patched)"
+[[ $after == "$before" ]] || fail "/proc/cmdline not restored after unload"
+grep -q '^livepatch_selftest ' /proc/modules && fail "module still loaded"
+echo "livepatch self-test passed on $KREL (patch applied, verified, removed)"

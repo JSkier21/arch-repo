@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily live patch check
+
+[Timer]
+OnCalendar=*-*-* 07:00
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

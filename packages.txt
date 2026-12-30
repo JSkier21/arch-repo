@@ -38,3 +38,5 @@ python-streamlit-folium
 python-streamlit-option-menu
 python-streamlit-pdf-viewer
 python-extra-streamlit-components
+kpatch
+livepatch-tools

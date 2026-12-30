@@ -1,0 +1,6 @@
+[Unit]
+Description=Alert if an available live patch is not active
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/livepatch-load --check

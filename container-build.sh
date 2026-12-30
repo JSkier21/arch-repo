@@ -17,7 +17,8 @@ useradd -m builder; echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/buil
 chown builder /ccache
 su builder -c "set -e
     export CCACHE_DIR=/ccache
-    git clone -q --depth 1 https://aur.archlinux.org/$pkg.git /tmp/$pkg
+    if [[ -d /repo/local/$pkg ]]; then cp -r /repo/local/$pkg /tmp/$pkg
+    else git clone -q --depth 1 https://aur.archlinux.org/$pkg.git /tmp/$pkg; fi
     cd /tmp/$pkg
     [[ ! -f /repo/fixups/$pkg.sh ]] || bash -e /repo/fixups/$pkg.sh
     # keys the PKGBUILD names for source signatures

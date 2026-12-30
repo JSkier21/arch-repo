@@ -1,0 +1,12 @@
+# Apply a newly installed live patch immediately (nightly -Syu pulls it from
+# the linux-lp repo). Only fires when a patch file for some kernel changes.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/lib/livepatch/*/*.ko
+
+[Action]
+Description = Applying live kernel patch...
+When = PostTransaction
+Exec = /usr/bin/livepatch-load

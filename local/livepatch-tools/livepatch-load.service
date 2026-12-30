@@ -1,0 +1,11 @@
+[Unit]
+Description=Apply the newest live patch for the running kernel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/livepatch-load
+
+[Install]
+WantedBy=multi-user.target

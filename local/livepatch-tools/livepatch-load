@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# livepatch-load — apply the newest live patch for the running kernel.
+#
+#   livepatch-load            load it if not already active (boot service + pacman hook)
+#   livepatch-load --status   one-line status (used by the nightly Signal report)
+#   livepatch-load --check    alert Signal if a patch exists but is not active
+#
+# Patches come from the linux-lp repo as packages livepatch-<uname -r>,
+# installing /usr/lib/livepatch/<uname -r>/livepatch-<rev>.ko. klp-build makes
+# them cumulative "atomic replace" modules, so only the newest is ever loaded:
+# it supersedes the previous one in place.
+set -uo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin
+KREL=$(uname -r); DIR=/usr/lib/livepatch/$KREL; HOST=$(hostname -s)
+notify() { /usr/local/bin/signal-notify -a server -s "$1" -T "$2" "$3" >/dev/null 2>&1 || true; logger -t livepatch "$2: $3"; }
+
+newest=$(ls -1v "$DIR"/*.ko 2>/dev/null | tail -1)
+modname() { modinfo -F name "$1" 2>/dev/null; }
+active() {  # active <modname> -> 0 if enabled and transition finished
+    local d=/sys/kernel/livepatch/$1
+    [[ -d $d && $(<"$d/enabled") == 1 && $(<"$d/transition") == 0 ]]
+}
+
+status() {
+    if [[ ! -d /sys/kernel/livepatch ]]; then
+        echo "Livepatch: unavailable (running $KREL, no CONFIG_LIVEPATCH)"; return 1; fi
+    local loaded; loaded=$(ls /sys/kernel/livepatch 2>/dev/null | paste -sd, -)
+    if [[ -z $newest ]]; then echo "Livepatch: ready on $KREL, no patches published"; return 0; fi
+    if active "$(modname "$newest")"; then echo "Livepatch: $(basename "$newest") active on $KREL"; return 0; fi
+    echo "Livepatch: $(basename "$newest") available but NOT active on $KREL (loaded: ${loaded:-none})"; return 1
+}
+
+case ${1:-load} in
+    --status) status; exit $? ;;
+    --check)  s=$(status) && exit 0
+              [[ -z $newest ]] && exit 0     # stock kernel, nothing to apply: not an alarm
+              notify warning "Livepatch problem on $HOST" "$s"; exit 1 ;;
+esac
+
+[[ $EUID -eq 0 ]] || { echo "must run as root" >&2; exit 2; }
+[[ -n $newest ]] || { echo "no live patches for $KREL"; exit 0; }
+[[ -d /sys/kernel/livepatch ]] || { echo "kernel $KREL has no livepatch support"; exit 0; }
+name=$(modname "$newest")
+if active "$name"; then echo "$(basename "$newest") already active"; exit 0; fi
+if ! out=$(insmod "$newest" 2>&1); then
+    notify warning "Livepatch FAILED on $HOST" "insmod $(basename "$newest") on $KREL: $out"; exit 1
+fi
+# The transition completes once every task has left the patched functions.
+for _ in $(seq 120); do active "$name" && break; sleep 1; done
+if active "$name"; then
+    echo "$(basename "$newest") active on $KREL"
+else
+    notify warning "Livepatch stuck on $HOST" "$(basename "$newest") loaded but transition not finished after 120 s on $KREL"
+    exit 1
+fi

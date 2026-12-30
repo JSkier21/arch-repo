@@ -1,0 +1,17 @@
+# Maintainer: Jeremy MountainJohnson
+pkgname=livepatch-tools
+pkgver=1.0
+pkgrel=1
+pkgdesc='Load and verify kernel live patches on linux-lp'
+arch=(any)
+url='https://github.com/JSkier21/arch-repo'
+license=(GPL-2.0-only)
+depends=(bash kmod systemd)
+install=livepatch-tools.install
+source=(livepatch-load livepatch-selftest livepatch-load.service zz-livepatch-load.hook livepatch-check.service livepatch-check.timer)
+sha256sums=('fb3cdb59ed21465f9389324e19041c814786cf37c2c5c3795071b3c7616f655e' '720af873ed1a2e706744cfe3fa8a82a9ec7e73f4ec87c01c4a854c65ffcee209' 'ed8e5ad6302233728a8df371d3f23a7dbecd57d994c393c8bd5a55151363211e' 'd974515e69c8936ca991f659b09c39c015751e0cb817d98a08d2047fdf91a25a' '2389033c0348d8f09c63e7b5ea73612aff40cad11685c4fcd4c94bfdba4a0a86' '0f101db163fed04e0b4ae77f5922d3b77f9b229fa42d35ced6967603f457a979' )
+package() {
+    install -Dm755 -t "$pkgdir/usr/bin" livepatch-load livepatch-selftest
+    install -Dm644 -t "$pkgdir/usr/lib/systemd/system" livepatch-load.service livepatch-check.service livepatch-check.timer
+    install -Dm644 -t "$pkgdir/usr/share/libalpm/hooks" zz-livepatch-load.hook
+}

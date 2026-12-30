@@ -13,7 +13,11 @@ published=$([[ -e $db ]] && bsdtar -tf "$db")
 podman pull -q docker.io/library/archlinux:base-devel >/dev/null
 failed=()
 for p in "${pkgs[@]}"; do
-    info=$(curl -fsS --retry 4 --retry-all-errors "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=$p") || { failed+=("$p (no .SRCINFO)"); continue; }
+    if [[ -f local/$p/PKGBUILD ]]; then   # our own recipe, not from the AUR
+        info=$(cd "local/$p" && makepkg --printsrcinfo)
+    else
+        info=$(curl -fsS --retry 4 --retry-all-errors "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=$p") || { failed+=("$p (no .SRCINFO)"); continue; }
+    fi
     ver=$(awk '$1=="epoch"{e=$3":"} $1=="pkgver"{v=$3} $1=="pkgrel"{r=$3} END{print e v"-"r}' <<<"$info")
     name=$(awk '$1=="pkgname"{print $3; exit}' <<<"$info")
     if [[ ${FORCE:-0} != 1 ]] && grep -qF "$name-$ver/" <<<"$published"; then echo "current  $p $ver"; continue; fi

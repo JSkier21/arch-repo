@@ -42,10 +42,17 @@ KO=livepatch-$(printf '%03d' "$REV").ko; KLP_ARGS=""
 [[ ${DRY:-0} == 1 ]] && { KO=livepatch-selftest.ko; KLP_ARGS=--no-replace; }
 echo "building $KO for $KREL from ${#PATCHES[@]} patch(es)"
 rel=${SRC#"$W"/}
+# klp-build regenerates certs/signing_key.*, so sign with the copy saved at build time
+KEYS=/w/signing
+[[ -f $W/signing/signing_key.pem ]] || { KEYS=certs
+  echo "WARNING: no saved signing key for $TAG; loading this module will taint the kernel" >&2; }
 podman run --rm --userns=keep-id -v "$W:/w:Z" -w "/w/$rel" "$IMG" bash -euc "
   ./scripts/livepatch/klp-build -j\$(nproc) $KLP_ARGS -o /w/$OUT/$KO $(printf "/w/$PD/%q " "${PATCHES[@]##*/}")
-  # sign with this build's own key (trusted by this kernel) so loading does not taint
-  scripts/sign-file sha512 certs/signing_key.pem certs/signing_key.x509 /w/$OUT/$KO
+  # sign with this kernel's own key so loading does not taint
+  scripts/sign-file sha512 $KEYS/signing_key.pem $KEYS/signing_key.x509 /w/$OUT/$KO
+  want=\$(openssl x509 -inform der -in $KEYS/signing_key.x509 -noout -serial | cut -d= -f2)
+  got=\$(modinfo -F sig_key /w/$OUT/$KO | tr -d :)
+  [[ \${got^^} == \${want^^} ]] || { echo 'module is signed with the wrong key' >&2; exit 1; }
   modinfo /w/$OUT/$KO | grep -E '^(name|vermagic|livepatch|signer)'
   modinfo -F signer /w/$OUT/$KO | grep -q . || { echo 'module is not signed' >&2; exit 1; }
 " 2>&1 | tee "$ROOT/logs/$TAG-$KO.log"

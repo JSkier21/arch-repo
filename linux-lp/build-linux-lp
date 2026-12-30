@@ -3,8 +3,9 @@
 # CONFIG_LIVEPATCH=y inside a pinned container, then add it to the local repo.
 #   arch-tag defaults to the current Arch `linux` version (e.g. 7.2.8.arch1-2).
 # Layout under ~/kernel-lp:
-#   work/<tag>/pkg     PKGBUILD checkout + src tree. KEPT: klp-build needs it,
-#                      including certs/signing_key.pem that signs live patches.
+#   work/<tag>/pkg     PKGBUILD checkout + src tree. KEPT: klp-build needs it.
+#   work/<tag>/signing this kernel's module signing key, saved before klp-build
+#                      runs because klp-build regenerates the one in certs/.
 #   repo/              pacman repo "linux-lp"
 #   logs/<tag>.log
 set -euo pipefail
@@ -50,6 +51,12 @@ podman run --rm --userns=keep-id -v "$W:/w:Z" -w /w/pkg "$IMG" bash -euc '
   grep -q "^CONFIG_KLP_BUILD=y" src/linux-*/.config
   test -x src/linux-*/tools/objtool/objtool
 ' > "logs/$TAG.log" 2>&1
+# save the signing key now, and prove it is the one built into this kernel
+install -d -m 700 "$W/signing"
+cp -p "$W"/pkg/src/linux-*/certs/signing_key.{pem,x509} "$W/signing/"
+python3 -I -c 'import sys; c, k = (open(p, "rb").read() for p in sys.argv[1:]); sys.exit(c not in k)' \
+    "$W/signing/signing_key.x509" "$W"/pkg/src/linux-*/vmlinux \
+    || { echo "saved signing key is not the one in vmlinux" >&2; rm -rf "$W/signing"; exit 1; }
 publish "$W"/pkg/linux-lp-*"$TAG"-x86_64.pkg.tar.zst
 echo "built and added $TAG"
 }

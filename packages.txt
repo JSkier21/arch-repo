@@ -2,7 +2,9 @@
 dracula-colors-xfce4-terminal
 gophercap
 srm
+vectorscan
 suricata
+gtk-engine-murrine
 xfce-classiclooks
 agata-gtk-theme
 ai-drop-git
@@ -11,6 +13,7 @@ jotbird-cli
 opensgolf
 mdzip-cli
 mdzip-studio
+python-dacite
 python-magika
 python-markitdown
 python-mdzip-core
@@ -18,11 +21,19 @@ python-markitdown-mdzip
 python-supacsv
 python-twilio
 python-aioice
+google-crc32c
+python-google-crc32c
+python-pylibsrtp
 python-aiortc
 python-streamlit-webrtc
 python-streamlit-calendar
 python-streamlit-echarts
 python-streamlit-extras
+python-nose
+python-branca
+python-jenkspy
+python-xyzservices
+python-folium
 python-streamlit-folium
 python-streamlit-option-menu
 python-streamlit-pdf-viewer

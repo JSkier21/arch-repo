@@ -13,6 +13,7 @@ agata-gtk-theme
 ai-drop-git
 bleachbit-tui-git
 jotbird-cli
+opentmux-git
 opensgolf
 mdzip-cli
 mdzip-studio

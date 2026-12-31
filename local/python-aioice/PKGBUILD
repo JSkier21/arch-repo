@@ -1,0 +1,37 @@
+# Copy of the AUR recipe, which is behind: aiortc 1.14.0 with aioice 0.10.2 hangs on Python 3.14.
+# Delete this directory once the AUR has a newer version.
+# Contributor: Butui Hu <hot123tea123@gmail.com>
+
+_pkgname=aioice
+pkgname=python-aioice
+pkgver=0.15.1
+pkgrel=1
+pkgdesc='asyncio-based Interactive Connectivity Establishment (RFC 5245)'
+arch=('any')
+url='https://github.com/aiortc/aioice'
+license=('BSD-3-Clause')
+depends=(
+  python-dnspython
+  python-ifaddr
+)
+makedepends=(
+  python-build
+  python-installer
+  python-setuptools
+  python-wheel
+)
+
+source=("${_pkgname}-${pkgver}.tar.gz::https://github.com/aiortc/aioice/archive/refs/tags/${pkgver}.tar.gz")
+sha512sums=('1772f6d5795f01879625f918229099578de337e13290d1f25f233ba22a3242c49c9c649c22f36d1f07ec1e61114b18fddae28ffaa37557b22e1305d5225d352e')
+
+build() {
+  cd "${_pkgname}-${pkgver}"
+  python -m build --wheel --no-isolation
+}
+
+package() {
+  cd "${_pkgname}-${pkgver}"
+  python -m installer --destdir="${pkgdir}" dist/*.whl
+  install -Dm644 LICENSE -t "${pkgdir}/usr/share/licenses/${pkgname}"
+}
+# vim:set ts=2 sw=2 et:
